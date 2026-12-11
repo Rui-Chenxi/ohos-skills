@@ -1,0 +1,16 @@
+# hdc 产物与缓存
+__pycache__/
+*.py[cod]
+node_modules/
+package-lock.json
+
+# 模型与媒体文件（体积大，不随仓库分发）
+*.onnx
+*.mp4
+*.mkv
+*.mov
+
+# 运行时产物
+shards_4x/
+sr_work/
+*.log
