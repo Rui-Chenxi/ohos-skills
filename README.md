@@ -51,9 +51,20 @@ cp -r ohos-file-delete  ~/.workbuddy/skills/
 
 每条都写了排查过程、判定依据和最终结论，包括几条**排除掉的错误猜想**（比如"证书过期""OTA 覆盖"），省得你重新走一遍。
 
+## 相关项目
+
+| 项目 | 关系 |
+|---|---|
+| [EriDeLee/harmony-hdc](https://github.com/EriDeLee/harmony-hdc) | 同样"手机本机连 hdcd"的另一个实现，用 ArkTS 写成可安装的 App。协议覆盖比本仓库完整（真 FILE 通道、交互式 shell、终端模拟、可连局域网对端设备），代价是要编译 HAP、签名、手点授权。想**人手操作**选它；想**脚本/Agent 调用**选本仓库 |
+| [openharmonyinsight/openharmony-skills](https://github.com/openharmonyinsight/openharmony-skills) | OpenHarmony 官方 98 个 Skill，全部面向源码开发（构建、PR 流程、UT 生成、代码评审、XTS），没有一个涉及设备运行时权限。两者零重叠，可同时安装 |
+| [Tlntin/GetHdcDevices](https://github.com/Tlntin/GetHdcDevices) | Windows 桌面端发现并无线连接鸿蒙设备，解决的是 PC 侧的问题 |
+
+**本仓库的定位**：设备端、无 UI、可被脚本和 AI Agent 直接调用的能力层。不追求功能最全，追求"一条命令就能嵌进自动化流程"。全部 MIT，可自由拷贝修改。
+
 ## 已知不足
 
-- `hdc-wireless-debug` 未实现 hdc 的文件传输协议，推文件走 base64 分块，几百 KB 以上不划算
+- `hdc-wireless-debug` 只做了单命令/多命令 shell，**没有交互式终端**（无流式输出、无 Ctrl+C、无终端控制码解析）；也**未实现 hdc 的 FILE 通道**，推文件走 base64 分块，几百 KB 以上不划算
+- `hdc-wireless-debug` 在设备要求 `AUTH_ENCRYPT`（TLS-PSK 加密信道）时直接失败，未实现该模式
 - `ohos-video-superres` 的 4x 管线 0.11 fps，长片要挂机过夜；4x 模型约 4.7 MB，未随仓库分发，见该目录下 `assets/models/README.md`
 - 所有内容针对 aarch64，x86_64 鸿蒙未验证
 

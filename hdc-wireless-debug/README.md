@@ -66,6 +66,25 @@ python3 scripts/hdc_put.py "/本地/文件" "/目标/路径"
 
 **少发连接。** 每次新连接都可能触发授权确认。批量操作用 `-m` 一次连完。
 
+**不支持加密信道。** 若 daemon 要求 `AUTH_ENCRYPT`（TLS-PSK），本项目直接失败 —— 该模式未实现。
+
+## 与 App 版的差别
+
+手机上做同一件事的还有 [EriDeLee/harmony-hdc](https://github.com/EriDeLee/harmony-hdc)（ArkTS 写成 HAP，2026-08 起，3.5 个月开发）。它的协议层比本项目完整得多：真 FILE 通道（32 KB/帧 + 16 帧滑窗握手）、交互式 shell（流式输出、Ctrl+C、终端控制码解析）、可连局域网里的对端设备。
+
+本项目选的是另一条路：
+
+| | 本项目 | App 版 |
+|---|---|---|
+| 上手 | `python3 scripts/hdc_shell.py "id"` | 编译 HAP → 签名 → 安装 → 点授权弹窗 |
+| 调用方式 | 管道、其他脚本、AI Agent | 人在 UI 上点 |
+| 交互式终端 | ✗ 单命令 / `-m` 多命令 | ✓ |
+| FILE 通道 | ✗ base64 分块 | ✓ |
+| 连对端设备 | ✗ 仅本机 | ✓ |
+| License | MIT | 未声明 |
+
+**要人手操作、要终端，用 App 版。要嵌进自动化、要 Agent 直接调，用这个。**
+
 ## 文件
 
 ```
