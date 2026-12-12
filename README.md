@@ -63,7 +63,8 @@ cp -r ohos-file-delete  ~/.workbuddy/skills/
 
 ## 已知不足
 
-- `hdc-wireless-debug` 只做了单命令/多命令 shell，**没有交互式终端**（无流式输出、无 Ctrl+C、无终端控制码解析）；也**未实现 hdc 的 FILE 通道**，推文件走 base64 分块，几百 KB 以上不划算
+- `hdc-wireless-debug` 的 shell 是单命令/多命令模式，**不是交互式终端**（无 Ctrl+C、无终端控制码解析）；`--stream` 只能实时打印输出，不能回传按键
+- `hdc-wireless-debug` 传文件走本机 TCP 回环 + shell 域 `netcat`，不是 hdc 的 FILE 协议——速度够（1 GB 3.5 s）但要求壳域有 `netcat`，没有时回退 base64 分块（很慢）
 - `hdc-wireless-debug` 在设备要求 `AUTH_ENCRYPT`（TLS-PSK 加密信道）时直接失败，未实现该模式
 - `ohos-video-superres` 的 4x 管线 0.11 fps，长片要挂机过夜；4x 模型约 4.7 MB，未随仓库分发，见该目录下 `assets/models/README.md`
 - 所有内容针对 aarch64，x86_64 鸿蒙未验证

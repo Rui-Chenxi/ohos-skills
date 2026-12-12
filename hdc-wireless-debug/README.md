@@ -33,11 +33,29 @@ python3 scripts/hdc_shell.py -m "id" "ls /storage/External" "df -h"
 python3 scripts/hdc_shell.py --port 39887 "mount"
 ```
 
-往设备推文件（hdc 文件传输协议未实现，走 base64 分块）：
+传文件（本机 TCP 回环 + shell 域 `netcat`，双向）：
 
 ```bash
-python3 scripts/hdc_put.py "/本地/文件" "/目标/路径"
+python3 scripts/hdc_put.py "/本地/大文件.bin" "/data/local/tmp/大文件.bin"
+python3 scripts/hdc_get.py "/data/local/tmp/大文件.bin" "./大文件.bin"
 ```
+
+| 操作 | 耗时 | 吞吐 |
+|---|---|---|
+| 推 1 GB | **3.5 s** | 291 MB/s |
+| 拉 1 GB | **4.6 s** | 221 MB/s |
+| 推 300 KB | 0.05 s | — |
+
+其余参数：
+
+| 参数 | 作用 |
+|---|---|
+| `--host` | 连局域网里的另一台设备（默认只连本机回环） |
+| `--port` / `HDC_PORT` | 无线调试端口，默认 39887 |
+| `--ver` / `HDC_VER` | daemon 版本串，默认 `Ver: 3.2.0f` |
+| `--stream` | 边收边打印，长任务看进度 |
+| `--rc` | 把远端退出码作为本进程退出码 |
+| `-m` / `-q` | 同一会话多命令 / 不打印回显 |
 
 ## 认证：三轮握手，每轮都有坑
 
@@ -57,6 +75,20 @@ python3 scripts/hdc_put.py "/本地/文件" "/目标/路径"
 另外：真机只接受 `PayloadHead` 帧（11 字节头 + protobuf + 载荷）。开源实现（hdc-rs / hdc-js）里那套 108 字节 `ChannelHandShake` 在 HarmonyOS 7 上会被判非法直接踢掉，不要照抄。
 
 协议细节（帧格式、protobuf 字段编号、TLV 布局、错误码、SELinux 边界）见 [references/protocol.md](references/protocol.md)。
+
+## 性能
+
+判定命令结束靠的是 daemon 的 `cmd=2` 结束帧，不是 socket 空闲超时。早期版本靠超时判定，
+每条命令都要白白等满 `idle`——单条 40 秒、4 条 `-m` 133 秒。改成帧驱动之后：
+
+| | 旧（超时判定） | 现（结束帧驱动） |
+|---|---|---|
+| 单条命令 | 40 s | **0.41 s** |
+| 4 条 `-m` | 133 s | **0.49 s** |
+
+做这个改动时必须同时处理「`AUTH_OK` 之后 daemon 还会发收尾帧」：不排空的话第一条命令
+会读到残留帧直接「结束」，输出整体错位一格。脚本用 `drain()` + `select(...,0)` 排空，
+`recv_frames(carry=...)` 跨调用保留半帧。
 
 ## 重要边界
 
@@ -79,7 +111,7 @@ python3 scripts/hdc_put.py "/本地/文件" "/目标/路径"
 | 上手 | `python3 scripts/hdc_shell.py "id"` | 编译 HAP → 签名 → 安装 → 点授权弹窗 |
 | 调用方式 | 管道、其他脚本、AI Agent | 人在 UI 上点 |
 | 交互式终端 | ✗ 单命令 / `-m` 多命令 | ✓ |
-| FILE 通道 | ✗ base64 分块 | ✓ |
+| 传文件 | ✓ 回环 TCP（1 GB 3.5 s），非 hdc FILE 协议 | ✓ 真 FILE 通道（32 KB/帧滑窗） |
 | 连对端设备 | ✗ 仅本机 | ✓ |
 | License | MIT | 未声明 |
 
@@ -90,7 +122,8 @@ python3 scripts/hdc_put.py "/本地/文件" "/目标/路径"
 ```
 scripts/hdc.py         协议层：HW 帧头、protobuf 编解码、TLV
 scripts/hdc_shell.py   连接 + 三轮认证 + 执行（-m 多命令同会话）
-scripts/hdc_put.py     base64 分块写文件，末尾 wc -c 回读校验
+scripts/hdc_put.py     推文件：回环 TCP + netcat，wc -c 回读校验
+scripts/hdc_get.py     拉文件：先问大小再按长度收，.part 落到最终名
 references/protocol.md 帧格式、authType 枚举、错误码、SELinux 面
 ```
 
