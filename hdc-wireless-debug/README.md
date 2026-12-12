@@ -17,6 +17,23 @@
 
 系统里没有 `sudo`、没有 `su`，权限位看起来"有 `x` 就能进"但实际写不了。设备的 hdc daemon 监听在 `127.0.0.1:<port>`，只要连上并通过认证，就能以 shell 身份执行命令 —— 于是"绕开权限"这件事变成了"绕开认证"。
 
+## 测试设备
+
+文中所有数字都来自这台机器的实测：
+
+| 项 | 值 |
+|---|---|
+| 型号 | `QXS-W00` |
+| 系统 | HarmonyOS `7.0.0.130(SP8C00E130R6P5)` |
+| API | 26 |
+| ABI | `arm64-v8a` |
+| hdc daemon | `Ver: 3.2.0f`，无线调试端口 `39887` |
+| shell 域 | `uid=2000(shell)`，组含 `file_manager(1006)` |
+| Python | 3.12.9（app bundle 内，无 C 扩展编译能力） |
+| 验证范围 | 认证、单/多命令、`--host` 对端、双向传文件、装包链路（推 → bm → 清理） |
+
+未验证：HarmonyOS 6.x 及更早版本（协议字段可能缺特性协商 TLV）、x86_64 鸿蒙、`AUTH_ENCRYPT`（TLS-PSK）模式。
+
 ## 快速开始
 
 前提：设备「开发者选项 → 无线调试」已开启，端口号在设置页显示（默认 `39887`，每台机器不同，会变）。
@@ -33,11 +50,14 @@ python3 scripts/hdc_shell.py -m "id" "ls /storage/External" "df -h"
 python3 scripts/hdc_shell.py --port 39887 "mount"
 ```
 
-传文件（本机 TCP 回环 + shell 域 `netcat`，双向）：
+传文件（本机 TCP 回环 + shell 域 `netcat`，双向）与装包：
 
 ```bash
 python3 scripts/hdc_put.py "/本地/大文件.bin" "/data/local/tmp/大文件.bin"
 python3 scripts/hdc_get.py "/data/local/tmp/大文件.bin" "./大文件.bin"
+
+# 装 HAP：推送 → bm install → 清理，一步
+python3 scripts/hdc_install_hap.py "/本地/app.hap"
 ```
 
 | 操作 | 耗时 | 吞吐 |
@@ -56,6 +76,33 @@ python3 scripts/hdc_get.py "/data/local/tmp/大文件.bin" "./大文件.bin"
 | `--stream` | 边收边打印，长任务看进度 |
 | `--rc` | 把远端退出码作为本进程退出码 |
 | `-m` / `-q` | 同一会话多命令 / 不打印回显 |
+
+## 装 HAP
+
+```bash
+python3 scripts/hdc_install_hap.py app.hap                    # 覆盖安装（默认带 -r）
+python3 scripts/hdc_install_hap.py app.hap --no-replace       # 首次安装
+python3 scripts/hdc_install_hap.py app.hap -w 300 --grant     # 等 300 s，装完授权限
+python3 scripts/hdc_install_hap.py app.hap --keep             # 保留临时包排查
+```
+
+固定三段，退出码能定位到阶段：
+
+| 退出码 | 含义 |
+|---|---|
+| 0 | 安装成功 |
+| 1 | 认证失败（端口 / 密钥 / 授权窗） |
+| 2 | 用法错误或本地文件不存在 |
+| 3 | 传输校验不一致（本地与远端字节数不符） |
+| 4 | `bm install` 失败 |
+
+细节：
+
+- 远端路径固定 `/data/local/tmp/hdc_<6位随机>.hap`：shell 域可写，bm 也读得到。
+- 走的是和 `hdc_put.py` 同一条回环 TCP，3 MB 包 0.22 s。
+- **包必须已签名**，否则 bm 报 `code:9568320 error: no signature file.`。签名在 DevEco 或 `hap-sign-tool` 里做，本仓库只负责传和装。
+- `bm install` 失败时远端退出码**仍可能是 0**，脚本按输出里有没有 `successfully` 判定，失败原因（`code:` / `error:` 行）原样打印。
+- 安装失败也会清理临时包，只有 `--keep` 例外。
 
 ## 认证：三轮握手，每轮都有坑
 
@@ -102,17 +149,19 @@ python3 scripts/hdc_get.py "/data/local/tmp/大文件.bin" "./大文件.bin"
 
 ## 与 App 版的差别
 
-手机上做同一件事的还有 [EriDeLee/harmony-hdc](https://github.com/EriDeLee/harmony-hdc)（ArkTS 写成 HAP，2026-08 起，3.5 个月开发）。它的协议层比本项目完整得多：真 FILE 通道（32 KB/帧 + 16 帧滑窗握手）、交互式 shell（流式输出、Ctrl+C、终端控制码解析）、可连局域网里的对端设备。
+手机上做同一件事的还有 [EriDeLee/harmony-hdc](https://github.com/EriDeLee/harmony-hdc)（ArkTS 写成 HAP，2026-08 起，3.5 个月开发）。它比本项目多两块：**交互式 shell**（流式输出、Ctrl+C、终端控制码解析、80 列重画）和**真 FILE 通道**（32 KB/帧 + 16 帧滑窗）。对端设备两边都支持。
 
 本项目选的是另一条路：
 
 | | 本项目 | App 版 |
 |---|---|---|
 | 上手 | `python3 scripts/hdc_shell.py "id"` | 编译 HAP → 签名 → 安装 → 点授权弹窗 |
-| 调用方式 | 管道、其他脚本、AI Agent | 人在 UI 上点 |
+| 调用方式 | 管道、其他脚本、AI Agent | 人在 UI 上点（或它内置的 AGENT） |
 | 交互式终端 | ✗ 单命令 / `-m` 多命令 | ✓ |
-| 传文件 | ✓ 回环 TCP（1 GB 3.5 s），非 hdc FILE 协议 | ✓ 真 FILE 通道（32 KB/帧滑窗） |
-| 连对端设备 | ✗ 仅本机 | ✓ |
+| 传文件 | ✓ 回环 TCP，291 MB/s（1 GB 3.5 s），非 hdc FILE 协议 | ✓ 真 FILE 通道（32 KB/帧滑窗） |
+| 装应用 | ✓ `hdc_install_hap.py` 一条命令（推 + `bm install` + 清理 + 分阶段退出码） | ✓ 系统选择器挑 .hap |
+| 连对端设备 | ✓ `--host` | ✓ |
+| 协议文档 | ✓ `references/protocol.md`（帧格式、字段号、错误码） | 散在源码里 |
 | License | MIT | 未声明 |
 
 **要人手操作、要终端，用 App 版。要嵌进自动化、要 Agent 直接调，用这个。**
@@ -120,11 +169,12 @@ python3 scripts/hdc_get.py "/data/local/tmp/大文件.bin" "./大文件.bin"
 ## 文件
 
 ```
-scripts/hdc.py         协议层：HW 帧头、protobuf 编解码、TLV
-scripts/hdc_shell.py   连接 + 三轮认证 + 执行（-m 多命令同会话）
-scripts/hdc_put.py     推文件：回环 TCP + netcat，wc -c 回读校验
-scripts/hdc_get.py     拉文件：先问大小再按长度收，.part 落到最终名
-references/protocol.md 帧格式、authType 枚举、错误码、SELinux 面
+scripts/hdc.py              协议层：HW 帧头、protobuf 编解码、TLV
+scripts/hdc_shell.py        连接 + 三轮认证 + 执行（-m 多命令同会话）
+scripts/hdc_put.py          推文件：回环 TCP + netcat，wc -c 回读校验
+scripts/hdc_get.py          拉文件：先问大小再按长度收，.part 落到最终名
+scripts/hdc_install_hap.py  装包：推送 + bm install + 清理，分阶段退出码
+references/protocol.md      帧格式、authType 枚举、错误码、SELinux 面
 ```
 
 密钥默认在 `~/.harmony/hdckey`（私钥）与 `.pub`。缺失时先在 PC 上 `hdc keygen` 再推过来，本项目不生成密钥。
